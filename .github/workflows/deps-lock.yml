@@ -3,11 +3,18 @@
 # - main 以外のブランチで pyproject.toml（またはこのファイル）を変えて push したとき、または手で動かしたときに走る
 # - mcp-server と auto-review の pyproject.toml（dev を含む）から、uv（版を固定）で Windows・Linux の両方に効く constraints.txt を作る
 # - git の URL で入れる依存（devtools-common）は constraints に書けない（pip が受け付けない）ので除く. その版は pyproject.toml の SHA で固定済み
+# - uv は今の constraints.txt の版をなるべく保つ. 脆弱性などで上げたいときは、手で動かすときに upgrade に
+#   パッケージ名（空白区切り. all ならすべて）を渡す
 # - 変わっていれば同じブランチにコミットして push する. GITHUB_TOKEN のコミットでは CI が走らないので、次の変更を push して CI を回す
 name: deps-lock
 
 on:
   workflow_dispatch:
+    inputs:
+      upgrade:
+        description: 上げるパッケージ（空白区切り. all ならすべて. 空なら今の版をなるべく保つ）
+        required: false
+        default: ""
   push:
     branches-ignore: [main]
     paths:
@@ -39,10 +46,16 @@ jobs:
           python-version: "3.12"
       - run: pip install "uv==0.8.17"
       - name: constraints.txt を作る
+        env:
+          UPGRADE: ${{ inputs.upgrade }}
         run: |
+          args=()
+          for p in $UPGRADE; do
+            if [ "$p" = all ]; then args+=(--upgrade); else args+=(--upgrade-package "$p"); fi
+          done
           uv pip compile mcp-server/pyproject.toml auto-review/pyproject.toml --extra dev \
             --universal --python-version 3.11 --no-emit-package devtools-common \
-            --no-header --no-annotate -o constraints.txt
+            --no-header --no-annotate "${args[@]}" -o constraints.txt
           sed -i '1i # 自動生成（.github/workflows/deps-lock.yml）. 手で書き換えない. pip install -c constraints.txt で使う' constraints.txt
           cat constraints.txt
       - name: 変わっていればコミットして push する
